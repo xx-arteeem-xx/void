@@ -2,8 +2,10 @@ package com.voidmsg.core.domain.usecase
 
 import com.voidmsg.core.common.VoidResult
 import com.voidmsg.core.domain.model.ConnectionState
+import com.voidmsg.core.domain.model.NetworkState
 import com.voidmsg.core.domain.model.TorState
 import com.voidmsg.core.domain.repository.ConnectionRepository
+import com.voidmsg.core.domain.repository.NetworkRepository
 import com.voidmsg.core.domain.repository.TorRepository
 import kotlinx.coroutines.flow.Flow
 import javax.inject.Inject
@@ -48,4 +50,12 @@ class GetMyAddressUseCase @Inject constructor(
     private val tor: TorRepository,
 ) {
     operator fun invoke(): String? = tor.getOnionAddress()
+}
+
+// --- Network (wifi / vpn indicators) ---
+
+class GetNetworkStatusUseCase @Inject constructor(
+    private val network: NetworkRepository,
+) {
+    operator fun invoke(): Flow<NetworkState> = network.observeNetwork()
 }

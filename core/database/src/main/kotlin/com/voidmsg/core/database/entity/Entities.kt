@@ -37,6 +37,7 @@ data class ChatEntity(
     val enc_chat_key: ByteArray,
     val created_at: Long,
     val last_message_at: Long? = null,
+    val unread_count: Int = 0, // incoming messages not yet seen (badge on the chat list)
 )
 
 @Entity(

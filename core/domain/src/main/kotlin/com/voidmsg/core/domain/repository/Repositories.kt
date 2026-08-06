@@ -9,6 +9,7 @@ import com.voidmsg.core.domain.model.DeviceIdentity
 import com.voidmsg.core.domain.model.EncryptedMessageModel
 import com.voidmsg.core.domain.model.JoinResult
 import com.voidmsg.core.domain.model.LockTimeout
+import com.voidmsg.core.domain.model.NetworkState
 import com.voidmsg.core.domain.model.TorState
 import kotlinx.coroutines.flow.Flow
 
@@ -57,6 +58,7 @@ interface ChatRepository {
     suspend fun joinChat(peerOnion: String, code: String, myDisplayName: String): VoidResult<JoinResult>
     suspend fun deleteChat(chatId: ByteArray): VoidResult<Unit>
     suspend fun getChatSummary(chatId: ByteArray): VoidResult<ChatSummary>
+    suspend fun markChatRead(chatId: ByteArray)
 }
 
 interface MessageRepository {
@@ -79,6 +81,10 @@ interface TorRepository {
     fun observeTorState(): Flow<TorState>
     suspend fun restart(): VoidResult<Unit>
     fun getOnionAddress(): String?
+}
+
+interface NetworkRepository {
+    fun observeNetwork(): Flow<NetworkState>
 }
 
 /** Static-ish app settings surfaced on the settings screen (donate addresses). */

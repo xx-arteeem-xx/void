@@ -27,6 +27,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.voidmsg.core.designsystem.component.MessageBlock
+import com.voidmsg.core.designsystem.component.MessageStatus
 import com.voidmsg.core.designsystem.component.VoidButton
 import com.voidmsg.core.designsystem.component.VoidButtonVariant
 import com.voidmsg.core.designsystem.component.VoidDialog
@@ -73,7 +74,11 @@ fun ChatScreen(onSettings: (String) -> Unit, onBack: () -> Unit, chatIdHex: Stri
                     senderName = if (outgoing) "you" else state.peerName.ifBlank { "peer" },
                     decryptedText = mv.plaintext,
                     secondsLeft = mv.secondsLeft,
-                    failed = mv.model.deliveryStatus == DeliveryStatus.FAILED,
+                    status = if (!outgoing) MessageStatus.NONE else when (mv.model.deliveryStatus) {
+                        DeliveryStatus.PENDING -> MessageStatus.SENDING
+                        DeliveryStatus.DELIVERED -> MessageStatus.DELIVERED
+                        DeliveryStatus.FAILED -> MessageStatus.FAILED
+                    },
                     onTap = { vm.toggle(mv.model.id.toHex()) },
                 )
             }

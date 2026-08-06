@@ -114,6 +114,7 @@ class NetworkDelegateImpl @Inject constructor(
             ),
         )
         chatDao.updateLastMessageAt(chatId, now)
+        chatDao.incrementUnread(chatId) // badge; reset when the chat is opened
     }
 
     override suspend fun onMessageAck(packetId: ByteArray) = withContext(dispatchers.io) {
@@ -122,6 +123,11 @@ class NetworkDelegateImpl @Inject constructor(
 
     override fun onStatus(chatId: ByteArray, status: ConnectionStatus) {
         // ConnectionRepositoryImpl observes ConnectionManager's StateFlow directly.
+    }
+
+    /** Chats we can dial for background auto-reconnect: (chatId, peer onion). Joiner side only. */
+    suspend fun reconnectTargets(): List<Pair<ByteArray, String>> = withContext(dispatchers.io) {
+        chatPeerDao.getAllDialable().map { it.chat_id to it.peer_onion_address }
     }
 
     /** Called on lock so a re-login re-reads identity (and never serves a stale key). */

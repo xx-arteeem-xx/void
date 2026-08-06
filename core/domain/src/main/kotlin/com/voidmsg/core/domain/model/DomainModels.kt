@@ -34,6 +34,10 @@ sealed class TorState {
     data class Failed(val reason: String) : TorState()
 }
 
+/** Live device connectivity for the header indicators. [internet] = any transport
+ * (wifi or mobile) has internet; [vpn] = a VPN transport is active. */
+data class NetworkState(val internet: Boolean = false, val vpn: Boolean = false)
+
 /** Auto-lock timeout options (architecture 03 §3.2, TZ settings). */
 enum class LockTimeout(val seconds: Int) {
     IMMEDIATE(0), SEC_30(30), MIN_1(60), MIN_5(300), MIN_15(900);
@@ -59,6 +63,7 @@ data class ChatSummary(
     val peerOnion: String,
     val lastMessageAt: Long?,
     val connectionState: ConnectionState,
+    val unreadCount: Int = 0,
 )
 
 /**

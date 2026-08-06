@@ -21,6 +21,7 @@ object VoidColors {
     val StatusOnline = Color(0xFF22CC66)
     val StatusOffline = Color(0xFF3A3A3A)
     val Error = Color(0xFFCC3333)
+    val TorPurple = Color(0xFF7D4698) // Tor brand purple — the Tor indicator when connected
 
     // on-accent foreground (buttons filled with accent) = bg primary
     val OnAccent = BgPrimary

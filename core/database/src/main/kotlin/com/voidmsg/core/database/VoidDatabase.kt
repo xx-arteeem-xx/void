@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.voidmsg.core.database.dao.ChatDao
 import com.voidmsg.core.database.dao.ChatPeerDao
@@ -25,7 +26,7 @@ import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
         MessageEntity::class,
         PendingCommandEntity::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = true,
 )
 abstract class VoidDatabase : RoomDatabase() {
@@ -38,6 +39,13 @@ abstract class VoidDatabase : RoomDatabase() {
     companion object {
         private const val DB_NAME = "void.db"
 
+        /** v1→v2: unread-message counter per chat (chat-list badge). */
+        private val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE chats ADD COLUMN unread_count INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         /**
          * Open the SQLCipher-encrypted database. [passphrase] comes from the
          * Keystore (KeystoreManager). SupportOpenHelperFactory zeroes the passphrase
@@ -49,6 +57,7 @@ abstract class VoidDatabase : RoomDatabase() {
             val factory = SupportOpenHelperFactory(passphrase)
             return Room.databaseBuilder(context, VoidDatabase::class.java, DB_NAME)
                 .openHelperFactory(factory)
+                .addMigrations(MIGRATION_1_2)
                 .addCallback(object : Callback() {
                     override fun onOpen(db: SupportSQLiteDatabase) {
                         // net.zetetic:sqlcipher-android rejects execSQL for any PRAGMA

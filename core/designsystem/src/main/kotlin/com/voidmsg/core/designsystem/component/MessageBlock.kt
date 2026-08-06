@@ -18,6 +18,9 @@ import com.voidmsg.core.designsystem.theme.VoidDimens
 import com.voidmsg.core.designsystem.theme.VoidText
 import com.voidmsg.core.designsystem.theme.VoidType
 
+/** Delivery state of an outgoing message, shown in its meta line. */
+enum class MessageStatus { NONE, SENDING, DELIVERED, FAILED }
+
 /**
  * A message block (TZ #01 MessageBlock). Outgoing = right-aligned on secondary bg;
  * incoming = left-aligned on tertiary bg (clear who sent what). ENCRYPTED shows mono
@@ -32,7 +35,7 @@ fun MessageBlock(
     modifier: Modifier = Modifier,
     decryptedText: String? = null,
     secondsLeft: Int? = null,
-    failed: Boolean = false,
+    status: MessageStatus = MessageStatus.NONE,
     timestamp: String = "",
     onTap: () -> Unit = {},
 ) {
@@ -70,7 +73,12 @@ fun MessageBlock(
                     color = if (outgoing) VoidColors.AccentDim else VoidColors.TextDisabled,
                     modifier = Modifier.weight(1f),
                 )
-                if (failed) VoidText("✗ failed", style = VoidType.MicroMono, color = VoidColors.Error)
+                when (status) {
+                    MessageStatus.SENDING -> VoidText("sending…", style = VoidType.MicroMono, color = VoidColors.TextDisabled)
+                    MessageStatus.DELIVERED -> VoidText("✓", style = VoidType.MicroMono, color = VoidColors.AccentDim)
+                    MessageStatus.FAILED -> VoidText("✗ failed", style = VoidType.MicroMono, color = VoidColors.Error)
+                    MessageStatus.NONE -> Unit
+                }
             }
         }
     }

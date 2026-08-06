@@ -79,6 +79,7 @@ class ChatDecryptTimerTest {
         override suspend fun getChatSummary(chatId: ByteArray) = VoidResult.Ok(
             com.voidmsg.core.domain.model.ChatSummary(chatId, "chat", "peer", "", null, ConnectionState.CONNECTED),
         )
+        override suspend fun markChatRead(chatId: ByteArray) {}
     }
 
     private fun buildVm() = ChatViewModel(
@@ -87,6 +88,7 @@ class ChatDecryptTimerTest {
         observeConnection = ObserveConnectionStateUseCase(connRepo),
         getTorStatus = GetTorStatusUseCase(torRepo),
         getChatSummary = com.voidmsg.core.domain.usecase.GetChatSummaryUseCase(chatRepo),
+        markChatRead = com.voidmsg.core.domain.usecase.MarkChatReadUseCase(chatRepo),
         sendMessage = SendMessageUseCase(messageRepo),
         decryptMessage = DecryptMessageUseCase(messageRepo),
         connectToPeer = ConnectToPeerUseCase(connRepo),

@@ -65,6 +65,7 @@ class ChatRepositoryImpl @Inject constructor(
             peerOnion = peer?.peer_onion_address ?: "",
             lastMessageAt = last_message_at,
             connectionState = status?.toDomain() ?: ConnectionState.DISCONNECTED,
+            unreadCount = unread_count,
         )
     }
 
@@ -164,6 +165,10 @@ class ChatRepositoryImpl @Inject constructor(
         val chat = withContext(dispatchers.io) { chatDao.getById(chatId) }
             ?: return VoidResult.Err(VoidError.DbError(VoidError.DbError.Type.NotFound))
         return VoidResult.Ok(chat.toSummary(connectionManager.allStates.value[chatId.toHex()]))
+    }
+
+    override suspend fun markChatRead(chatId: ByteArray) = withContext(dispatchers.io) {
+        chatDao.resetUnread(chatId)
     }
 
     /** 8-digit code from CSPRNG (architecture 04 §4.3). */

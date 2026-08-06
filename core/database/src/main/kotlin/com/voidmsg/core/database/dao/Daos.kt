@@ -54,6 +54,12 @@ interface ChatDao {
     @Query("UPDATE chats SET enc_name = :encName WHERE id = :chatId")
     suspend fun updateName(chatId: ByteArray, encName: ByteArray)
 
+    @Query("UPDATE chats SET unread_count = unread_count + 1 WHERE id = :chatId")
+    suspend fun incrementUnread(chatId: ByteArray)
+
+    @Query("UPDATE chats SET unread_count = 0 WHERE id = :chatId")
+    suspend fun resetUnread(chatId: ByteArray)
+
     @Query("DELETE FROM chats WHERE id = :chatId")
     suspend fun deleteById(chatId: ByteArray)
 }
@@ -65,6 +71,10 @@ interface ChatPeerDao {
 
     @Query("SELECT * FROM chat_peers WHERE peer_ed25519_pub = :peerEdPub LIMIT 1")
     suspend fun getByPeerEdPub(peerEdPub: ByteArray): ChatPeerEntity?
+
+    /** Peers we can dial (joiner side stored the onion) — background auto-reconnect targets. */
+    @Query("SELECT * FROM chat_peers WHERE peer_onion_address != ''")
+    suspend fun getAllDialable(): List<ChatPeerEntity>
 
     @Query("UPDATE chat_peers SET peer_ed25519_pub = :peerEdPub WHERE chat_id = :chatId")
     suspend fun updatePeerEdPub(chatId: ByteArray, peerEdPub: ByteArray)

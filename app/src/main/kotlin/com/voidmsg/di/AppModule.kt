@@ -7,6 +7,8 @@ import com.voidmsg.core.domain.repository.ConnectionRepository
 import com.voidmsg.core.domain.repository.MessageRepository
 import com.voidmsg.core.domain.repository.SessionRepository
 import com.voidmsg.core.domain.repository.SettingsRepository
+import com.voidmsg.core.domain.repository.NetworkRepository
+import com.voidmsg.core.data.network.NetworkRepositoryImpl
 import com.voidmsg.core.domain.repository.TorRepository
 import com.voidmsg.core.data.repository.ChatRepositoryImpl
 import com.voidmsg.core.data.repository.ConnectionRepositoryImpl
@@ -72,4 +74,8 @@ abstract class BindingsModule {
     @Binds
     @Singleton
     abstract fun hsKeyStore(impl: HsKeyStoreImpl): HsKeyStore
+
+    @Binds
+    @Singleton
+    abstract fun networkRepository(impl: NetworkRepositoryImpl): NetworkRepository
 }

@@ -14,6 +14,10 @@ object VoidConstants {
     const val BOOTSTRAP_TIMEOUT_MS = 60_000L
     const val REPLAY_WINDOW_MS = 300_000L // ±5 min
 
+    // --- liveness (keepalive + fast online/offline) ---
+    const val HEARTBEAT_MS = 7_000L        // send a PING this often on a live connection
+    const val HEARTBEAT_DEAD_MS = 15_000   // no frame received for this long → peer offline (socket read timeout)
+
     // --- PIN lockout ---
     const val MAX_WRONG_ATTEMPTS = 10
     const val COOLDOWN_TRIGGER_EVERY = 3

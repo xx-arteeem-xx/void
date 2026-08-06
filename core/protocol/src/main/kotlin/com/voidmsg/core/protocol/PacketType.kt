@@ -9,6 +9,7 @@ enum class PacketType(val code: Byte) {
     HELLO_ACK(0x02),
     AUTH(0x03),
     AUTH_ACK(0x04),
+    PING(0x05), // keepalive; empty payload, AEAD-protected like any packet — no oracle
     MESSAGE(0x10),
     MESSAGE_ACK(0x11),
     CHAT_CREATE(0x20),

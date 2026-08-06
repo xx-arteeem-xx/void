@@ -45,3 +45,9 @@ class GetChatSummaryUseCase @Inject constructor(
     suspend operator fun invoke(chatId: ByteArray): com.voidmsg.core.common.VoidResult<ChatSummary> =
         chats.getChatSummary(chatId)
 }
+
+class MarkChatReadUseCase @Inject constructor(
+    private val chats: ChatRepository,
+) {
+    suspend operator fun invoke(chatId: ByteArray) = chats.markChatRead(chatId)
+}

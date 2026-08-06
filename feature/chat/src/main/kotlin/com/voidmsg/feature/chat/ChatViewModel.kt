@@ -14,6 +14,7 @@ import com.voidmsg.core.domain.usecase.DecryptMessageUseCase
 import com.voidmsg.core.domain.usecase.GetChatSummaryUseCase
 import com.voidmsg.core.domain.usecase.GetMessagesUseCase
 import com.voidmsg.core.domain.usecase.GetTorStatusUseCase
+import com.voidmsg.core.domain.usecase.MarkChatReadUseCase
 import com.voidmsg.core.domain.usecase.ObserveConnectionStateUseCase
 import com.voidmsg.core.domain.usecase.SendMessageUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -41,6 +42,7 @@ class ChatViewModel @Inject constructor(
     observeConnection: ObserveConnectionStateUseCase,
     getTorStatus: GetTorStatusUseCase,
     private val getChatSummary: GetChatSummaryUseCase,
+    private val markChatRead: MarkChatReadUseCase,
     private val sendMessage: SendMessageUseCase,
     private val decryptMessage: DecryptMessageUseCase,
     private val connectToPeer: ConnectToPeerUseCase,
@@ -97,6 +99,8 @@ class ChatViewModel @Inject constructor(
     init {
         viewModelScope.launch { connectToPeer(chatId) }
         viewModelScope.launch { getTorStatus().collect { _torFailed.value = it is TorState.Failed } }
+        // Clear the unread badge on open, and keep it cleared while the chat stays open.
+        viewModelScope.launch { getMessages(chatId).collect { markChatRead(chatId) } }
         loadPeer()
         // peer name / chat name can change after the join ACK — refresh on connect.
         viewModelScope.launch {
