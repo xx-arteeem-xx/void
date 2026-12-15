@@ -1,0 +1,85 @@
+name: VOID Android
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version: '1.26.5'
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Verify client
+        run: |
+          go mod download
+          go mod verify
+          go vet ./...
+          go test -race ./...
+      - name: Build native libraries
+        run: |
+          sdkmanager --install 'platforms;android-35' 'build-tools;35.0.0' 'ndk;28.2.13676358'
+          ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358" bash scripts/native.sh
+      - name: Package pull request with a temporary key
+        if: github.event_name == 'pull_request' || github.ref != 'refs/heads/main'
+        run: |
+          export SIGN_STORE="$RUNNER_TEMP/test.p12" SIGN_PASS="$(openssl rand -hex 24)"
+          keytool -genkeypair -alias void -keystore "$SIGN_STORE" -storepass:env SIGN_PASS -keyalg RSA -dname CN=Test -validity 1
+          bash scripts/apk.sh
+      - name: Sign release
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          STORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          SIGN_PASS: ${{ secrets.ANDROID_STORE_PASSWORD }}
+        run: |
+          umask 077
+          export SIGN_STORE="$RUNNER_TEMP/release.p12"
+          trap 'rm -f "$SIGN_STORE"' EXIT
+          printf %s "$STORE" | base64 -d > "$SIGN_STORE"
+          unset STORE
+          export VERSION_CODE="$((1000+GITHUB_RUN_NUMBER))" VERSION_NAME="1.0.$((GITHUB_RUN_NUMBER-1))"
+          bash scripts/apk.sh
+          cd build
+          sha256sum VOID.apk > SHA256SUMS.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        with:
+          name: void-android
+          path: |
+            build/VOID.apk
+            build/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 7
+  publish:
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Publish APK and checksum
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" -n void-android
+          sha256sum -c SHA256SUMS.txt
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          version="1.0.$((GITHUB_RUN_NUMBER-1))"
+          gh release create "v$version" VOID.apk SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --title "VOID $version" --latest \
+            --notes "Android 8+. Универсальный APK для ARM и x86. Для первого входа нужна ссылка на каталог."
