@@ -32,7 +32,12 @@ jobs:
           go test -race ./...
       - name: Build native libraries
         run: |
-          sdkmanager --install 'platforms;android-35' 'build-tools;35.0.0' 'ndk;28.2.13676358'
+          if [[ ! -x "$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" ||
+                ! -x "$ANDROID_HOME/build-tools/35.0.0/aapt2" ||
+                ! -e "$ANDROID_HOME/platforms/android-35/android.jar" ]]; then
+            sdkmanager=$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager -print -quit)
+            "$sdkmanager" --install 'platforms;android-35' 'build-tools;35.0.0' 'ndk;28.2.13676358'
+          fi
           ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358" bash scripts/native.sh
       - name: Package pull request with a temporary key
         if: github.event_name == 'pull_request' || github.ref != 'refs/heads/main'
