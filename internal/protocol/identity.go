@@ -122,6 +122,7 @@ type Signal struct {
 	Pass      string `json:"pass,omitempty"`
 	Candidate string `json:"candidate,omitempty"`
 	Error     string `json:"error,omitempty"`
+	Relay     bool   `json:"relay,omitempty"`
 	TurnUser  string `json:"turnUser,omitempty"`
 	TurnPass  string `json:"turnPass,omitempty"`
 }

@@ -27,11 +27,12 @@ var validID = regexp.MustCompile(`^[a-f0-9]{32}$`)
 var validHash = regexp.MustCompile(`^[a-f0-9]{64}$`)
 
 type Config struct {
-	Name       string `json:"name"`
-	Invite     string `json:"invite"`
-	Registered bool   `json:"registered"`
-	Local      bool   `json:"local"`
-	Relay      bool   `json:"relay"`
+	Name            string `json:"name"`
+	Invite          string `json:"invite"`
+	Registered      bool   `json:"registered"`
+	Local           bool   `json:"local"`
+	Relay           bool   `json:"relay"`
+	RelayConfigured bool   `json:"relayConfigured"`
 }
 type Contact struct {
 	protocol.Peer
@@ -166,7 +167,14 @@ func storeOpen(db *bolt.DB) (ed25519.PrivateKey, Config, error) {
 		}
 		key = append(ed25519.PrivateKey{}, v...)
 		if v = b.Get([]byte("config")); v != nil {
-			return json.Unmarshal(v, &cfg)
+			if err := json.Unmarshal(v, &cfg); err != nil {
+				return err
+			}
+		}
+		// Old profiles used opt-in TURN. Migrate once, then always honour the switch.
+		if !cfg.RelayConfigured {
+			cfg.Relay, cfg.RelayConfigured = true, true
+			return b.Put([]byte("config"), encode(cfg))
 		}
 		return nil
 	})

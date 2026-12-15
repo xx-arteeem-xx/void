@@ -33,6 +33,7 @@ func (p *packets) WriteTo(b []byte, _ net.Addr) (int, error) { return p.Write(b)
 
 type negotiation struct {
 	session string
+	relay   bool
 	agent   *ice.Agent
 	cancel  context.CancelFunc
 	answer  chan protocol.Signal
@@ -42,11 +43,11 @@ func (e *Engine) onSignal(s protocol.Signal) {
 	switch s.T {
 	case "wake":
 		if e.id < s.From {
-			e.beginICE(s.From, "", "", "")
+			e.beginICE(s.From, s, false)
 		}
 	case "offer":
 		if e.id > s.From && validID.MatchString(s.Session) && s.Ufrag != "" && s.Pass != "" {
-			e.beginICE(s.From, s.Session, s.Ufrag, s.Pass)
+			e.beginICE(s.From, s, s.Relay)
 		}
 	case "answer", "candidate":
 		e.mu.Lock()
@@ -62,22 +63,44 @@ func (e *Engine) onSignal(s protocol.Signal) {
 			}
 			return
 		}
-		if c, err := ice.UnmarshalCandidate(s.Candidate); err == nil {
+		if c, err := ice.UnmarshalCandidate(s.Candidate); err == nil && (c.Type() == ice.CandidateTypeRelay) == n.relay {
 			n.agent.AddRemoteCandidate(c)
 		}
 	}
 }
-func (e *Engine) beginICE(peer, session, user, pass string) {
+
+// Only the controlling peer starts a second, TURN-only round. The direct
+// offer never allocates a relay, even when automatic fallback is enabled.
+func (e *Engine) beginICE(peer string, signal protocol.Signal, relay bool) {
 	e.mu.Lock()
-	if e.cfg.Local || e.ws == nil || e.links[peer] != nil || e.ice[peer] != nil {
+	session, user, pass := signal.Session, signal.Ufrag, signal.Pass
+	server := signal.T == "offer"
+	allow := e.cfg.Relay && e.turnUser != "" && e.turnPass != ""
+	if e.cfg.Local || e.ws == nil || (relay && !allow) {
 		e.mu.Unlock()
 		return
 	}
+	if prev := e.ice[peer]; prev != nil {
+		if !server || prev.session == session {
+			e.mu.Unlock()
+			return
+		}
+		// A fresh offer supersedes an unfinished negotiation on the old path.
+		prev.cancel()
+		delete(e.ice, peer)
+	}
+	if old := e.links[peer]; old != nil {
+		if !server && signal.T != "wake" {
+			e.mu.Unlock()
+			return
+		}
+		// The remote side has moved networks. Our QUIC socket may still look alive.
+		delete(e.links, peer)
+		delete(e.lan, peer)
+		e.start(old.stop)
+	}
+	networkID := e.networkID
 	inv, _ := protocol.ParseInvite(e.cfg.Invite)
-	allow := e.cfg.Relay
-	u, p := e.turnUser, e.turnPass
-	relayOnly := e.relayOnly
-	server := session != ""
 	if !server {
 		session = protocol.Token(16)
 	}
@@ -94,39 +117,47 @@ func (e *Engine) beginICE(peer, session, user, pass string) {
 		CandidateTypes:    []ice.CandidateType{ice.CandidateTypeHost, ice.CandidateTypeServerReflexive},
 		KeepaliveInterval: &keepalive, DisconnectedTimeout: &disconnected,
 	}
-	if allow && u != "" {
-		if t, x := stun.ParseURI("turn:" + inv.Host + "?transport=udp"); x == nil {
-			t.Username = u
-			t.Password = p
-			cfg.Urls = append(cfg.Urls, t)
-			cfg.CandidateTypes = append(cfg.CandidateTypes, ice.CandidateTypeRelay)
-			if relayOnly {
-				cfg.CandidateTypes = []ice.CandidateType{ice.CandidateTypeRelay}
-				cfg.Urls = []*stun.URI{t}
-			}
+	if relay {
+		t, x := stun.ParseURI("turn:" + inv.Host + "?transport=udp")
+		if x != nil {
+			e.mu.Unlock()
+			return
 		}
+		t.Username, t.Password = e.turnUser, e.turnPass
+		cfg.CandidateTypes = []ice.CandidateType{ice.CandidateTypeRelay}
+		cfg.Urls = []*stun.URI{t}
+		immediate := time.Duration(0)
+		cfg.RelayAcceptanceMinWait = &immediate
 	}
 	a, err := ice.NewAgent(cfg)
 	if err != nil {
 		e.mu.Unlock()
 		return
 	}
-	ctx, cancel := context.WithTimeout(e.ctx, 11*time.Second)
-	n := &negotiation{session: session, agent: a, cancel: cancel, answer: make(chan protocol.Signal, 1)}
+	timeout := 10 * time.Second
+	if !server && !relay && allow {
+		timeout = 5 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(e.ctx, timeout)
+	n := &negotiation{session: session, relay: relay, agent: a, cancel: cancel, answer: make(chan protocol.Signal, 1)}
 	e.ice[peer] = n
 	e.mu.Unlock()
 	e.start(func() {
-		owned := true
+		owned, retryRelay := true, false
 		defer func() {
 			cancel()
 			if owned {
 				a.Close()
 			}
 			e.mu.Lock()
-			if e.ice[peer] == n {
+			current := e.ice[peer] == n
+			if current {
 				delete(e.ice, peer)
 			}
 			e.mu.Unlock()
+			if current && owned && retryRelay && e.ctx.Err() == nil {
+				e.beginICE(peer, protocol.Signal{}, true)
+			}
 		}()
 		a.OnCandidate(func(c ice.Candidate) {
 			if c != nil && ctx.Err() == nil {
@@ -141,7 +172,7 @@ func (e *Engine) beginICE(peer, session, user, pass string) {
 		if server {
 			kind = "answer"
 		}
-		if err = e.send(protocol.Signal{T: kind, To: peer, Session: session, Ufrag: lu, Pass: lp}); err != nil {
+		if err = e.send(protocol.Signal{T: kind, To: peer, Session: session, Ufrag: lu, Pass: lp, Relay: relay || (server && allow)}); err != nil {
 			return
 		}
 		if err = a.GatherCandidates(); err != nil {
@@ -154,6 +185,7 @@ func (e *Engine) beginICE(peer, session, user, pass string) {
 			select {
 			case ans := <-n.answer:
 				user, pass = ans.Ufrag, ans.Pass
+				retryRelay = !relay && allow && ans.Relay
 			case <-ctx.Done():
 				return
 			}
@@ -196,12 +228,12 @@ func (e *Engine) beginICE(peer, session, user, pass string) {
 		}
 		route := "direct"
 		pref := "1"
-		if cp, x := a.GetSelectedCandidatePair(); x == nil && cp != nil && (cp.Local.Type() == ice.CandidateTypeRelay || cp.Remote.Type() == ice.CandidateTypeRelay) {
+		if relay {
 			route = "relay"
 			pref = "2"
 		}
 		owned = false
-		e.install(&link{peer: peer, route: route, rank: pref + hex.EncodeToString(key),
+		e.install(networkID, n, &link{peer: peer, route: route, rank: pref + hex.EncodeToString(key),
 			open: func(c context.Context) (stream, error) {
 				s, err := q.OpenStreamSync(c)
 				return quicStream{s}, err

@@ -50,7 +50,9 @@ type Engine struct {
 	ice                    map[string]*negotiation
 	locks                  map[string]*sync.Mutex
 	turnUser, turnPass     string
-	relayOnly              bool
+	networkID              uint64
+	reconnect              map[string]bool
+	cancelSession          context.CancelFunc
 	events                 chan Event
 	reload                 chan struct{}
 }
@@ -84,8 +86,8 @@ func Open(root string) (*Engine, error) {
 	e := &Engine{
 		root: root, id: protocol.KeyID(key.Public().(ed25519.PublicKey)), key: key,
 		cert: cert, db: db, listener: l, ctx: ctx, cancel: cancel, cfg: cfg,
-		status: "Каталог отключён",
-		known:  map[string]bool{}, online: map[string]bool{}, waiting: map[string]bool{},
+		status: "Каталог отключён", reconnect: make(map[string]bool),
+		known: map[string]bool{}, online: map[string]bool{}, waiting: map[string]bool{},
 		lan: map[string]string{}, links: map[string]*link{}, attempts: map[string]*attempt{},
 		failures: map[string]int{}, ice: map[string]*negotiation{}, locks: map[string]*sync.Mutex{},
 		events: make(chan Event, 128), reload: make(chan struct{}, 1),
@@ -190,25 +192,26 @@ func (e *Engine) reconfigure(c Config) error {
 	}
 	e.cfg = c
 	e.rev++
-	e.online = map[string]bool{}
-	for _, a := range e.attempts {
-		poke(a.hint)
+	if e.cancelSession != nil {
+		e.cancelSession()
 	}
+	e.online = map[string]bool{}
 	if e.ws != nil {
 		e.ws.Close()
 		e.ws = nil
 	}
+	e.turnUser, e.turnPass = "", ""
 	var closeLinks []*link
-	if c.Local || !c.Relay {
-		for _, l := range e.links {
-			if (c.Local && l.route != "lan") || (!c.Relay && l.route == "relay") {
-				closeLinks = append(closeLinks, l)
-			}
-		}
-		for _, n := range e.ice {
-			n.cancel()
+	for peer, l := range e.links {
+		if (c.Local && l.route != "lan") || (!c.Relay && l.route == "relay") {
+			closeLinks = append(closeLinks, l)
+			delete(e.links, peer)
+			e.reconnect[peer] = true
 		}
 	}
+	// A settings change also replaces the signalling session. Do not let an
+	// old direct attempt suppress a new one with the updated TURN preference.
+	e.cancelAttemptsLocked()
 	e.mu.Unlock()
 	for _, l := range closeLinks {
 		e.start(l.stop)
@@ -238,8 +241,11 @@ func (e *Engine) directoryLoop() {
 	for e.ctx.Err() == nil {
 		e.mu.Lock()
 		c, rev := e.cfg, e.rev
+		ctx, cancel := context.WithCancel(e.ctx)
+		e.cancelSession = cancel
 		e.mu.Unlock()
 		if c.Invite == "" || c.Local {
+			cancel()
 			e.setStatus("Локальная сеть")
 			select {
 			case <-e.ctx.Done():
@@ -250,7 +256,8 @@ func (e *Engine) directoryLoop() {
 			continue
 		}
 		e.setStatus("Подключение к каталогу")
-		online, denied, err := e.session(c, rev)
+		online, denied, err := e.session(ctx, c, rev)
+		cancel()
 		if e.ctx.Err() != nil {
 			return
 		}
@@ -258,6 +265,7 @@ func (e *Engine) directoryLoop() {
 		same := rev == e.rev
 		e.mu.Unlock()
 		if !same {
+			backoff = time.Second
 			continue
 		}
 		if err != nil {
@@ -291,7 +299,7 @@ func (e *Engine) setStatus(s string) {
 	e.mu.Unlock()
 	e.emit(Event{T: "state"})
 }
-func (e *Engine) session(c Config, rev uint64) (bool, bool, error) {
+func (e *Engine) session(ctx context.Context, c Config, rev uint64) (bool, bool, error) {
 	inv, err := protocol.ParseInvite(c.Invite)
 	if err != nil {
 		return false, true, err
@@ -300,11 +308,13 @@ func (e *Engine) session(c Config, rev uint64) (bool, bool, error) {
 	secure.NextProtos = nil
 	secure.Certificates = nil
 	dial := websocket.Dialer{TLSClientConfig: secure, HandshakeTimeout: 5 * time.Second}
-	ws, _, err := dial.DialContext(e.ctx, "wss://"+inv.Host+"/v1/link", nil)
+	ws, _, err := dial.DialContext(ctx, "wss://"+inv.Host+"/v1/link", nil)
 	if err != nil {
 		return false, false, errors.New("Каталог недоступен. Проверяем локальную сеть")
 	}
 	defer ws.Close()
+	stop := context.AfterFunc(ctx, func() { ws.Close() })
+	defer stop()
 	ws.SetReadLimit(8 << 20)
 	ws.SetReadDeadline(time.Now().Add(8 * time.Second))
 	var s protocol.Signal
@@ -341,8 +351,9 @@ func (e *Engine) session(c Config, rev uint64) (bool, bool, error) {
 		e.mu.Lock()
 		if e.ws == ws {
 			e.ws = nil
+			clear(e.online)
+			e.turnUser, e.turnPass = "", ""
 		}
-		e.online = map[string]bool{}
 		e.mu.Unlock()
 		e.emit(Event{T: "state"})
 	}()
@@ -351,9 +362,7 @@ func (e *Engine) session(c Config, rev uint64) (bool, bool, error) {
 	}
 	for _, p := range s.Peers {
 		if p.Online {
-			if _, ok := e.next(p.ID); ok {
-				e.kick(p.ID, true)
-			}
+			e.resumePeer(p.ID, false)
 		}
 	}
 	e.emit(Event{T: "state"})
@@ -367,6 +376,9 @@ func (e *Engine) session(c Config, rev uint64) (bool, bool, error) {
 		var v protocol.Signal
 		if err = ws.ReadJSON(&v); err != nil {
 			return true, false, errors.New("Связь с каталогом прервана")
+		}
+		if ctx.Err() != nil {
+			return true, false, ctx.Err()
 		}
 		switch v.T {
 		case "turn":
@@ -382,9 +394,18 @@ func (e *Engine) session(c Config, rev uint64) (bool, bool, error) {
 				p := v.Peer
 				e.emit(Event{T: v.T, Peer: p.ID, Ref: v.Ref})
 				if p.Online {
-					if _, pending := e.next(p.ID); pending || v.T == "paired" && v.Ref != "" {
-						e.kick(p.ID, true)
+					// A new remote directory session may arrive before the previous
+					// ICE timeout. Its offer or wake must use fresh credentials.
+					if v.T == "presence" {
+						e.mu.Lock()
+						if n := e.ice[p.ID]; n != nil && e.links[p.ID] == nil {
+							n.cancel()
+							delete(e.ice, p.ID)
+							e.reconnect[p.ID] = true
+						}
+						e.mu.Unlock()
 					}
+					e.resumePeer(p.ID, v.T == "paired" && v.Ref != "")
 				}
 			}
 		case "wake", "offer", "answer", "candidate":
@@ -392,6 +413,64 @@ func (e *Engine) session(c Config, rev uint64) (bool, bool, error) {
 				e.onSignal(v)
 			}
 		}
+	}
+}
+
+func (e *Engine) cancelAttemptsLocked() {
+	for peer, a := range e.attempts {
+		e.reconnect[peer] = true
+		close(a.ready)
+	}
+	for peer, n := range e.ice {
+		e.reconnect[peer] = true
+		n.cancel()
+	}
+	clear(e.attempts)
+	clear(e.ice)
+}
+
+// networkChanged invalidates every transport tied to the previous Android
+// network. Never wait for QUIC timeouts on the UI thread or clear the outbox.
+func (e *Engine) networkChanged(visible string) {
+	e.mu.Lock()
+	e.networkID++
+	e.rev++
+	if e.cancelSession != nil {
+		e.cancelSession()
+	}
+	ws, links := e.ws, e.links
+	e.ws, e.links = nil, make(map[string]*link)
+	if e.known[visible] {
+		e.reconnect[visible] = true
+	}
+	for peer := range links {
+		e.reconnect[peer] = true
+	}
+	e.cancelAttemptsLocked()
+	clear(e.online)
+	clear(e.lan)
+	clear(e.failures)
+	e.turnUser, e.turnPass = "", ""
+	e.mu.Unlock()
+	if ws != nil {
+		ws.Close()
+	}
+	for _, l := range links {
+		e.start(l.stop)
+	}
+	poke(e.reload)
+	e.emit(Event{T: "state"})
+}
+
+// A fresh directory snapshot or presence notification is the first reliable
+// point to restart ICE. Local-only peers are picked up by LAN discovery.
+func (e *Engine) resumePeer(peer string, open bool) {
+	e.mu.Lock()
+	resume := e.reconnect[peer]
+	delete(e.reconnect, peer)
+	e.mu.Unlock()
+	if _, pending := e.next(peer); pending || resume || open {
+		e.kick(peer, true)
 	}
 }
 func (e *Engine) LAN(peer, addr string) {
@@ -448,24 +527,10 @@ func (e *Engine) Call(s string) string {
 		c := e.cfg
 		e.mu.Unlock()
 		c.Local = r.Local
-		c.Relay = r.Relay
+		c.Relay, c.RelayConfigured = r.Relay, true
 		err = e.reconfigure(c)
 	case "network":
-		e.mu.Lock()
-		online := e.ws != nil
-		var ps []string
-		for p := range e.known {
-			ps = append(ps, p)
-		}
-		e.mu.Unlock()
-		if !online {
-			poke(e.reload)
-		}
-		for _, p := range ps {
-			if _, ok := e.next(p); ok {
-				e.kick(p, true)
-			}
-		}
+		e.networkChanged(r.Peer)
 	case "find":
 		err = e.send(protocol.Signal{T: "find", Query: r.Query, Ref: r.Ref})
 	case "pair":

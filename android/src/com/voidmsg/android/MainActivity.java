@@ -659,8 +659,8 @@ public final class MainActivity extends Activity implements LinkService.Listener
         toggle(
             body,
             "Резервный маршрут TURN",
-            "Разрешить передачу зашифрованных данных через сервер, если прямой маршрут недоступен."
-                + " Требуется настройка сервера.",
+            "Сначала пробуем соединиться напрямую. Если не получится, передаём зашифрованные"
+                + " данные через сервер. История остаётся на устройствах.",
             profile.optBoolean("relay"));
     relay.setEnabled(!local.isChecked());
     Runnable mode =

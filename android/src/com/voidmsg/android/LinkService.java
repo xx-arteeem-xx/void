@@ -34,9 +34,14 @@ public final class LinkService extends Service {
   private String self;
   private int port;
   private static final String TYPE = "_struna._tcp.";
+  private Network lastNetwork;
   private final Runnable networkChange =
       () -> {
-        Core.call("network");
+        if (running != this) return;
+        Network current = connections.getActiveNetwork();
+        if (Objects.equals(current, lastNetwork)) return;
+        lastNetwork = current;
+        Core.call("network", "peer", visiblePeer);
         stopDiscovery();
         seen.clear();
         resolved.clear();
@@ -87,7 +92,8 @@ public final class LinkService extends Service {
     refreshContacts();
     beginDiscovery();
     try {
-      connections.registerDefaultNetworkCallback(networks);
+      lastNetwork = connections.getActiveNetwork();
+      connections.registerDefaultNetworkCallback(networks, main);
     } catch (RuntimeException ignored) {
     }
     synchronized (LinkService.class) {

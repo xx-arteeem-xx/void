@@ -34,7 +34,10 @@ type link struct {
 
 func (l *link) stop() { l.once.Do(func() { l.cancel(); l.close() }) }
 
-type attempt struct{ ready, hint chan struct{} }
+type attempt struct {
+	ready, hint chan struct{}
+	networkID   uint64
+}
 
 func (e *Engine) kick(peer string, fresh bool) {
 	e.mu.Lock()
@@ -62,7 +65,7 @@ func (e *Engine) kick(peer string, fresh bool) {
 		return
 	}
 	delete(e.waiting, peer)
-	a := &attempt{ready: make(chan struct{}), hint: make(chan struct{}, 1)}
+	a := &attempt{networkID: e.networkID, ready: make(chan struct{}), hint: make(chan struct{}, 1)}
 	e.attempts[peer] = a
 	e.mu.Unlock()
 	e.start(func() { e.tryPeer(peer, a) })
@@ -83,24 +86,30 @@ func (e *Engine) tryPeer(peer string, a *attempt) {
 		e.mu.Lock()
 		addr := e.lan[peer]
 		wan := e.online[peer] && e.ws != nil && !e.cfg.Local
-		connected := e.links[peer] != nil
+		connected := e.links[peer] != nil || e.attempts[peer] != a
 		e.mu.Unlock()
 		if connected {
 			return
 		}
 		if addr != "" {
-			if e.dialLAN(peer, addr) == nil {
+			if e.dialLAN(peer, addr, a.networkID) == nil {
 				return
 			}
 		}
 		wait := 900 * time.Millisecond
 		if wan {
+			e.mu.Lock()
+			current := e.attempts[peer] == a
+			e.mu.Unlock()
+			if !current {
+				return
+			}
 			if e.id < peer {
-				e.beginICE(peer, "", "", "")
+				e.beginICE(peer, protocol.Signal{}, false)
 			} else {
 				e.send(protocol.Signal{T: "wake", To: peer})
 			}
-			wait = 12 * time.Second
+			wait = 17 * time.Second
 		}
 		select {
 		case <-a.ready:
@@ -122,22 +131,25 @@ func (e *Engine) acceptLAN() {
 		}
 		select {
 		case limit <- struct{}{}:
-			e.start(func() { defer func() { <-limit }(); e.tcpLink(c, "", true) })
+			e.mu.Lock()
+			networkID := e.networkID
+			e.mu.Unlock()
+			e.start(func() { defer func() { <-limit }(); e.tcpLink(c, "", true, networkID) })
 		default:
 			c.Close()
 		}
 	}
 }
-func (e *Engine) dialLAN(peer, addr string) error {
+func (e *Engine) dialLAN(peer, addr string, networkID uint64) error {
 	ctx, cancel := context.WithTimeout(e.ctx, 1800*time.Millisecond)
 	defer cancel()
 	c, err := (&net.Dialer{}).DialContext(ctx, "tcp", addr)
 	if err != nil {
 		return err
 	}
-	return e.tcpLink(c, peer, false)
+	return e.tcpLink(c, peer, false, networkID)
 }
-func (e *Engine) tcpLink(raw net.Conn, peer string, server bool) error {
+func (e *Engine) tcpLink(raw net.Conn, peer string, server bool, networkID uint64) error {
 	check := func(id string) bool {
 		if server {
 			return e.isKnown(id)
@@ -179,20 +191,21 @@ func (e *Engine) tcpLink(raw net.Conn, peer string, server bool) error {
 		c.Close()
 		return err
 	}
-	e.install(&link{peer: peer, route: "lan", rank: "0" + hex.EncodeToString(rank), open: func(context.Context) (stream, error) { return y.OpenStream() }, accept: func(context.Context) (stream, error) { return y.AcceptStream() }, close: func() { raw.Close(); y.Close() }})
+	e.install(networkID, nil, &link{peer: peer, route: "lan", rank: "0" + hex.EncodeToString(rank), open: func(context.Context) (stream, error) { return y.OpenStream() }, accept: func(context.Context) (stream, error) { return y.AcceptStream() }, close: func() { raw.Close(); y.Close() }})
 	return nil
 }
-func (e *Engine) install(l *link) {
+func (e *Engine) install(networkID uint64, negotiation *negotiation, l *link) {
 	l.ctx, l.cancel = context.WithCancel(e.ctx)
 	l.work = make(chan struct{}, 1)
 	e.mu.Lock()
 	old := e.links[l.peer]
-	if e.ctx.Err() != nil || (old != nil && old.ctx.Err() == nil && old.rank <= l.rank) || (l.route != "lan" && (e.cfg.Local || l.route == "relay" && !e.cfg.Relay)) {
+	if e.networkID != networkID || (negotiation != nil && e.ice[l.peer] != negotiation) || e.ctx.Err() != nil || (old != nil && old.ctx.Err() == nil && old.rank <= l.rank) || (l.route != "lan" && (e.cfg.Local || l.route == "relay" && !e.cfg.Relay)) {
 		e.mu.Unlock()
 		l.stop()
 		return
 	}
 	e.links[l.peer] = l
+	delete(e.reconnect, l.peer)
 	delete(e.waiting, l.peer)
 	if a := e.attempts[l.peer]; a != nil {
 		close(a.ready)
