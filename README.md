@@ -2,6 +2,12 @@
 
 Личные P2P-чаты для Android 8 и новее. [Скачать подписанный APK](https://github.com/xx-arteeem-xx/void/releases/latest/download/VOID.apk) · [SHA-256](https://github.com/xx-arteeem-xx/void/releases/latest/download/SHA256SUMS.txt)
 
+<p>
+  <img src="docs/profile.png" alt="Регистрация в каталоге" width="30%">
+  <img src="docs/chat.png" alt="Личный чат по прямому каналу" width="30%">
+  <img src="docs/attachments.png" alt="Меню вложений" width="30%">
+</p>
+
 ## Первый разговор
 
 1. Установите VOID на два телефона. Возьмите у владельца каталога ссылку вида `void://host:47831/ключ` и передайте её собеседнику по доверенному каналу.

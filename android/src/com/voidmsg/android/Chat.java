@@ -277,7 +277,7 @@ final class Chat {
     LinearLayout b = art.box(LinearLayout.VERTICAL, 20);
     b.addView(art.text("Открытый ключ собеседника", 14, DIM, true));
     art.gap(b, 7);
-    TextView key = art.text(id, 15, INK, false);
+    TextView key = art.mono(id, 13, PRIMARY);
     key.setTextIsSelectable(true);
     b.addView(key);
     art.gap(b, 16);
@@ -337,7 +337,9 @@ final class Chat {
             };
         cell.addView(art.icon(symbols[k], labels[k], PRIMARY, SOFT, action));
         art.gap(cell, 6);
-        cell.addView(art.line(labels[k], 14, INK, false));
+        TextView caption = art.line(labels[k], 14, INK, false);
+        caption.setGravity(Gravity.CENTER);
+        cell.addView(caption);
         cell.setOnClickListener(v -> action.run());
         row.addView(cell, art.stretch());
       }
@@ -641,7 +643,7 @@ final class Chat {
   }
 
   private void drawPoll(LinearLayout box, JSONObject m, int max, int fg, int sub) {
-    box.addView(art.text("ОПРОС", 11, sub, true));
+    box.addView(art.text("Опрос", 13, sub, true));
     art.gap(box, 6);
     TextView q = art.text(m.optString("text"), 17, fg, true);
     q.setMaxWidth(max);

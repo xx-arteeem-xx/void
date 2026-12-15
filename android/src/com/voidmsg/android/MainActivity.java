@@ -453,7 +453,9 @@ public final class MainActivity extends Activity implements LinkService.Listener
       empty.setPadding(p, p, p, p);
       empty.addView(art.banner(), MATCH_PARENT, art.d(136));
       art.gap(empty, 24);
-      empty.addView(art.text("Начните разговор", 23, INK, true));
+      TextView title = art.text("Начните разговор", 23, INK, true);
+      title.setGravity(Gravity.CENTER);
+      empty.addView(title);
       art.gap(empty, 8);
       TextView hint =
           art.text(
@@ -697,8 +699,9 @@ public final class MainActivity extends Activity implements LinkService.Listener
         art.button("Поделиться", false, () -> share(profile.optString("invite"))), art.stretch());
     body.addView(actions);
     label(body, "Мой открытый ключ");
-    TextView key = art.mono(state.optString("id"), 14, PRIMARY);
+    TextView key = art.mono(state.optString("id"), 13, PRIMARY);
     key.setTextIsSelectable(true);
+    key.setHorizontallyScrolling(false);
     body.addView(key);
     label(body, "Фоновая доставка");
     body.addView(
